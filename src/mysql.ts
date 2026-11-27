@@ -41,7 +41,10 @@ import { createConnection }      from 'mariadb'
 import { type Connection }       from 'mariadb'
 import { type ConnectionConfig } from 'mariadb'
 import { type UpsertResult }     from 'mariadb'
+import { connectionScope }       from './connection-scope'
 import { hydrateProjection }     from './projection'
+import { withTableLock }         from './table-lock'
+import { transaction }           from './transaction'
 
 export const DEBUG = false
 
@@ -124,7 +127,31 @@ function validIdentifier(value: unknown): boolean
 export class Mysql extends DataSource
 {
 
-	connection?: Connection
+	private defaultConnection?: Connection
+
+	get connection(): Connection | undefined
+	{
+		const scope = connectionScope(this)
+		return scope
+			? scope.connection
+			: this.defaultConnection
+	}
+
+	set connection(connection: Connection | undefined)
+	{
+		const scope = connectionScope(this)
+		if (scope) {
+			scope.connection = connection
+		}
+		else {
+			this.defaultConnection = connection
+		}
+	}
+
+	get inTransaction()
+	{
+		return !!connectionScope(this)?.depth
+	}
 
 	saveQueue = new WeakMap<object, Promise<Entity<object> | void>>()
 
@@ -241,6 +268,14 @@ export class Mysql extends DataSource
 		const values = [object.id, id]
 		if (DEBUG) console.log(query, JSON.stringify(values))
 		connection.query(query, values)
+	}
+
+	protected onRollback(undo: () => void)
+	{
+		const scope = connectionScope(this)
+		if (scope?.depth) {
+			scope.rollback.push(undo)
+		}
 	}
 
 	orderBy<T extends object>(type: Type<T>, sort = new Sort(sortOf(type)))
@@ -661,6 +696,11 @@ export class Mysql extends DataSource
 			: property.name.toString()
 	}
 
+	transaction<T>(task: () => Promise<T>): Promise<T>
+	{
+		return transaction(this, task)
+	}
+
 	async update<T extends object>(object: Entity<T>)
 	{
 		const connection = this.connection ?? await this.connect()
@@ -713,6 +753,15 @@ export class Mysql extends DataSource
 			record[depends.columnOf(property)] = properties?.[property]?.type === Date ? dateValue(value) : value
 		}
 		return [record, deferred]
+	}
+
+	withTableLock<T>(type: ObjectOrType, task: () => Promise<T>, timeout = 30): Promise<T>
+	{
+		const table = depends.storeOf(type)
+		if (!table) {
+			throw new TypeError('A MySQL table lock requires a stored class')
+		}
+		return withTableLock(this, table, task, timeout)
 	}
 
 }

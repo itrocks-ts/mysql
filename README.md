@@ -13,6 +13,19 @@ Configure the model/schema and conversion [dependencies](docs/dependencies.md) b
 The framework supplies those bindings during bootstrap. The constructor accepts the usual connection configuration;
 `close()` releases its connection.
 
+## Transactions and table locks
+
+`mysql.transaction(async () => { … })` runs database operations on a connection scoped to the callback.
+Nested calls on the same source share the transaction. The outermost successful call commits. A failed nested
+call marks the transaction for rollback, even if its caller catches the error. Await all database operations
+inside the callback.
+
+`mysql.withTableLock(Invoice, async () => { … })` acquires an exclusive named lock for the database and the
+class's store. It waits up to 30 seconds by default. Pass a third argument to choose another timeout in seconds.
+Lock acquired inside a transaction stays held until the outer connection scope closes. A lock is cooperative.
+Regular reads and writers that bypass this API do not acquire it. Acquire the lock before reading the state to
+be changed, then run the writes inside `transaction()` within the lock callback.
+
 ## Project property paths
 
 ```ts
