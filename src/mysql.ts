@@ -1,6 +1,7 @@
 import { fileOf }                from '@itrocks/class-file'
 import { ObjectOrType }          from '@itrocks/class-type'
 import { Type }                  from '@itrocks/class-type'
+import { constructorOf }         from '@itrocks/class-type'
 import { inherits }              from '@itrocks/class-type'
 import { isAnyFunction }         from '@itrocks/class-type'
 import { isAnyType }             from '@itrocks/class-type'
@@ -19,7 +20,7 @@ import { SqlQuery }              from '@itrocks/sql-build'
 import { AND }                   from '@itrocks/sql-functions'
 import { LogicalFunction }       from '@itrocks/sql-functions'
 import { OR }                    from '@itrocks/sql-functions'
-import { SqlFunction }            from '@itrocks/sql-functions'
+import { SqlFunction }           from '@itrocks/sql-functions'
 import { conditionPaths }        from '@itrocks/sql-functions'
 import { RelationshipError }     from '@itrocks/sql-join'
 import { RelationshipGraph }     from '@itrocks/sql-join'
@@ -307,9 +308,9 @@ export class Mysql extends DataSource
 		}
 		for (const path of Object.keys(search)) {
 			const original = (search as SearchType)[path]
-			const id = (path === 'id') || path.endsWith('.id')
-			const node = id ? undefined : graph.getPath(path)
-			const date = node?.definition.type?.type === Date
+			const id       = (path === 'id') || path.endsWith('.id')
+			const node     = id ? undefined : graph.getPath(path)
+			const date     = node?.definition.type?.type === Date
 			if (original instanceof LogicalFunction) {
 				const operands = await Promise.all(original.operands.map(
 					async value => (await this.prepareCriteria(type, { [path]: value } as SearchType<T>)).conditions[path]
@@ -317,10 +318,10 @@ export class Mysql extends DataSource
 				result[path] = new LogicalFunction(original.operator, operands)
 				continue
 			}
-			let   fn       = original instanceof SqlFunction ? original : undefined
+			let fn = original instanceof SqlFunction ? original : undefined
 			if (!fn && (original instanceof depends.QueryFunction)) {
 				const [value, sql] = depends.queryFunctionCall(original)
-				fn = new SqlFunction(original.constructor.name, sql, value)
+				fn = new SqlFunction(constructorOf(original).name, sql, value)
 			}
 			if (fn || Array.isArray(original)) {
 				let query = fn?.build()
@@ -343,7 +344,7 @@ export class Mysql extends DataSource
 					: values
 				continue
 			}
-			let   value = original
+			let value = original
 			if (id || node?.relationship) {
 				if ((value !== null) && (typeof value === 'object')) {
 					value = value.id
@@ -374,8 +375,10 @@ export class Mysql extends DataSource
 		const result: ProjectionOptions = {}
 		const seen = new Set<Function>()
 		for (const option of this.options(options)) {
-			const kind = option === Sort ? Sort : option?.constructor
-			if (!legacy && seen.has(kind)) throw new SelectionError('unsupported-option')
+			const kind = (option === Sort) ? Sort : option?.constructor
+			if (!legacy && seen.has(kind)) {
+				throw new SelectionError('unsupported-option')
+			}
 			seen.add(kind)
 			if (option instanceof Limit) {
 				if (legacy && !option.limit) continue
