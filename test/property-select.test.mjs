@@ -64,10 +64,14 @@ test('projection merges identities and selected fields without constructors or a
 		return record[name].toUpperCase()
 	} })
 	const { dao, queries } = datasource()
-	const result = await dao.select(Invoice, [
+	const result           = await dao.select(Invoice, [
 		{ path: 'city', objectFields: ['name'] }, 'city.name', { path: 'alternate', objectFields: ['code'] }
 	])
-	const [city, scalar, alternate] = result.rows[0].cells
+	const { cells, object, rootId } = result.rows[0]
+	const [city, scalar, alternate] = cells
+	assert.ok(object instanceof Invoice)
+	assert.equal(object.id, rootId)
+	assert.equal(object.city, city.value)
 	assert.equal(city.value, alternate.value)
 	assert.equal(city.value.name, scalar.value)
 	assert.equal(city.value.name, 'PARIS')

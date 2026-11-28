@@ -38,6 +38,7 @@ import { SelectionError }        from '@itrocks/storage'
 import { SelectionPath }         from '@itrocks/storage'
 import { Sort }                  from '@itrocks/storage'
 import { isIdentifier }          from '@itrocks/storage'
+import { skipWriteOf }           from '@itrocks/store'
 import { createConnection }      from 'mariadb'
 import { type Connection }       from 'mariadb'
 import { type ConnectionConfig } from 'mariadb'
@@ -745,10 +746,14 @@ export class Mysql extends DataSource
 
 	async valuesToDb<T extends object>(object: T): Promise<[AnyObject, Function[]]>
 	{
+		const properties = fileOf(object)
+			? new ReflectClass(object).propertyTypes
+			: undefined
+
 		const deferred: Function[] = []
 		const record:   AnyObject  = {}
-		const properties = fileOf(object) ? new ReflectClass(object).propertyTypes : undefined
 		for (const property of Object.keys(object) as (keyof T)[]) {
+			if (skipWriteOf(object, property)) continue
 			const value = await depends.applySaveTransformer(object, property, record)
 			if (value === depends.ignoreTransformedValue) {
 				continue
@@ -761,7 +766,9 @@ export class Mysql extends DataSource
 				deferred.push(value)
 				continue
 			}
-			record[depends.columnOf(property)] = properties?.[property]?.type === Date ? dateValue(value) : value
+			record[depends.columnOf(property)] = (properties?.[property]?.type === Date)
+				? dateValue(value)
+				: value
 		}
 		return [record, deferred]
 	}

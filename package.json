@@ -14,6 +14,7 @@
 		"@itrocks/sql-functions": "latest",
 		"@itrocks/sql-join": "latest",
 		"@itrocks/storage": "latest",
+		"@itrocks/store": "latest",
 		"mariadb": "^3.5"
 	},
 	"description": "Transforms model objects to and from MySQL database records",
@@ -60,5 +61,5 @@
 		"build": "tsc",
 		"test": "npm run build && node --test --test-isolation=none test/*.test.js"
 	},
-	"version": "0.8.0"
+	"version": "0.9.0"
 }

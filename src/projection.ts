@@ -1,14 +1,18 @@
-import { Type }             from '@itrocks/class-type'
-import { ReflectProperty }  from '@itrocks/reflect'
-import { ProjectionQuery }  from '@itrocks/sql-build'
-import { ProjectionCell }   from '@itrocks/storage'
-import { ProjectionResult } from '@itrocks/storage'
-import { SelectionError }   from '@itrocks/storage'
+import type { Type }             from '@itrocks/class-type'
+import type { ReflectProperty }  from '@itrocks/reflect'
+import type { ProjectionQuery }  from '@itrocks/sql-build'
+import type { ProjectedObject }  from '@itrocks/storage'
+import type { ProjectionCell }   from '@itrocks/storage'
+import type { ProjectionResult } from '@itrocks/storage'
+import { SelectionError }        from '@itrocks/storage'
 
-type Query = ProjectionQuery<ReflectProperty<any>, Type>
+type Query       = ProjectionQuery<ReflectProperty<any>, Type>
 type RecordValue = Record<string, any>
-type State = { object: RecordValue, record: RecordValue, values: Map<string, Promise<any>> }
-
+type State       = {
+	object: ProjectedObject & RecordValue
+	record: RecordValue
+	values: Map<string, Promise<any>>
+}
 
 function assign(object: object, property: string, value: unknown): void
 {
@@ -117,7 +121,8 @@ export async function hydrateProjection<T extends object>(
 				? { kind: 'value', value: contexts.get(column.path)!.object, loadedFields }
 				: scalar === ignored ? { kind: 'unloaded', reason: 'ignored' } : { kind: 'value', value: scalar })
 		}
-		output.push({ rootId: identity(record[query.rootIdentityAlias]), cells })
+		const root = contexts.get('')!.object
+		output.push({ cells, object: root, rootId: root.id })
 	}
 	return { ...result, rows: output }
 }
