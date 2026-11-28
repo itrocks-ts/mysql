@@ -20,6 +20,9 @@ Nested calls on the same source share the transaction. The outermost successful 
 call marks the transaction for rollback, even if its caller catches the error. Await all database operations
 inside the callback.
 
+`mysql.onRollback(undo)` registers a synchronous callback in the active transaction to restore in-memory changes.
+Callbacks run in reverse registration order when the outer transaction rolls back.
+
 `mysql.withTableLock(Invoice, async () => { … })` acquires an exclusive named lock for the database and the
 class's store. It waits up to 30 seconds by default. Pass a third argument to choose another timeout in seconds.
 Lock acquired inside a transaction stays held until the outer connection scope closes. A lock is cooperative.

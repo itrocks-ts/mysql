@@ -239,7 +239,7 @@ export class Mysql extends DataSource
 
 		const [values, deferred] = await this.valuesToDb(object)
 		const sql   = this.propertiesToSql(values)
-		const query = 'INSERT INTO `' + depends.storeOf(object) + '` SET '  + sql
+		const query = `INSERT INTO \`${depends.storeOf(object)}\`${sql ? ` SET ${sql}` : ' () VALUES ()'}`
 		if (DEBUG) console.log(query, JSON.stringify(Object.values(values)))
 		const result = await connection.query<UpsertResult>(query, Object.values(values))
 		const id     = result.insertId
@@ -271,7 +271,7 @@ export class Mysql extends DataSource
 		connection.query(query, values)
 	}
 
-	protected onRollback(undo: () => void)
+	onRollback(undo: () => void)
 	{
 		const scope = connectionScope(this)
 		if (scope?.depth) {
@@ -709,6 +709,9 @@ export class Mysql extends DataSource
 		const connection = this.connection ?? await this.connect()
 
 		const [values, deferred] = await this.valuesToDb(object)
+		if (!Object.keys(values).length) {
+			values.id = object.id
+		}
 		const sql   = this.propertiesToSql(values)
 		const query = 'UPDATE `' + depends.storeOf(object) + '` SET '  + sql + ' WHERE id = ?'
 		if (DEBUG) console.log(query, JSON.stringify(Object.values(values).concat([object.id])))
