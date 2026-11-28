@@ -197,25 +197,6 @@ export class Mysql extends DataSource
 		return Number(rows[0]?.count ?? 0)
 	}
 
-	async delete<T extends object>(object: Entity<T>, property: keyof Entity<T> = 'id')
-	{
-		await this.deleteId(object, object[property], property)
-		return this.disconnectObject(object)
-	}
-
-	async deleteId<T extends object>(type: ObjectOrType<T>, id: any, property: keyof Entity<T> = 'id')
-	{
-		const connection = this.connection ?? await this.connect()
-		if (DEBUG) console.log(
-			'DELETE FROM `' + depends.storeOf(type) + '` WHERE `' + depends.columnOf(property) + '` = ?',
-			[id]
-		)
-		await connection.query(
-			'DELETE FROM `' + depends.storeOf(type) + '` WHERE `' + depends.columnOf(property) + '` = ?',
-			[id]
-		)
-	}
-
 	async deleteRelatedId<T extends Entity>(object: T, property: keyof T, id: Identifier)
 	{
 		const connection = this.connection ?? await this.connect()
@@ -547,21 +528,45 @@ export class Mysql extends DataSource
 
 	async runSerialized<T extends object>(object: MayEntity<T>, task: () => Promise<Entity<T>>)
 	{
-		const prev = this.saveQueue.get(object) || Promise.resolve()
-		const next = prev.then(task, task)
-		this.saveQueue.set(
-			object, next.then(() => { this.saveQueue.delete(object) }, () => { this.saveQueue.delete(object) })
-		)
-		return next
+		const previous = this.saveQueue.get(object) ?? Promise.resolve()
+		const result   = previous.then(task, task)
+		const tail     = result.then(clear, clear)
+		const queue    = this.saveQueue
+		queue.set(object, tail)
+
+		return result
+
+		function clear()
+		{
+			if (queue.get(object) === tail) {
+				queue.delete(object)
+			}
+		}
 	}
 
-	async save<T extends object>(object: MayEntity<T>)
+	protected override async persist<T extends object>(object: MayEntity<T>)
 	{
-		return this.runSerialized(object, async () => {
-			return this.isObjectConnected(object)
-				? this.update(object)
-				: this.insert(object)
-		})
+		return this.isObjectConnected(object)
+			? this.update(object)
+			: this.insert(object)
+	}
+
+	protected override async remove<T extends object>(type: ObjectOrType<T>, id: unknown, property: keyof Entity<T>)
+	{
+		const connection = this.connection ?? await this.connect()
+		if (DEBUG) console.log(
+			'DELETE FROM `' + depends.storeOf(type) + '` WHERE `' + depends.columnOf(property) + '` = ?',
+			[id]
+		)
+		await connection.query(
+			'DELETE FROM `' + depends.storeOf(type) + '` WHERE `' + depends.columnOf(property) + '` = ?',
+			[id]
+		)
+	}
+
+	override async save<T extends object>(object: MayEntity<T>)
+	{
+		return this.runSerialized(object, () => super.save(object))
 	}
 
 	async saveCollection<T extends object>(object: Entity<T>, property: keyof T, value: (Identifier | MayEntity)[])
