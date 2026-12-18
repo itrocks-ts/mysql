@@ -8,6 +8,7 @@ const { sqlBuildDependsOn } = require('@itrocks/sql-build')
 const { between, greater, isNotNull, isNull, SqlFunction } = require('@itrocks/sql-functions')
 const { sqlJoinDependsOn } = require('@itrocks/sql-join')
 const { DataSource, Identifiers, Limit, SelectionError } = require('@itrocks/storage')
+const { ReadWith } = require('@itrocks/store')
 const ignored = Symbol('ignored')
 class City
 {
@@ -81,6 +82,45 @@ test('projection merges identities and selected fields without constructors or a
 	assert.equal(conversions, 2)
 	assert.equal(queries.length, 1)
 	configure()
+})
+
+test('supplies raw companion columns to projected reads without exposing them', async () => {
+	class Document {}
+	class Folder {}
+	definitions.set(Document, { content: { name: 'content' }, bytes: { name: 'bytes' } })
+	definitions.set(Folder, { document: { name: 'document', target: Document } })
+	ReadWith('bytes')(Document.prototype, 'content')
+
+	configure({ applyReadTransformer: (record, name) => {
+		assert.equal(name, 'content')
+		assert.equal(record.bytes, 'image')
+		return record.content + record.bytes
+	} })
+	try {
+		const { dao, queries } = datasource([{
+			t0: { id: 1, content: 'first ', bytes: 'image' },
+			t1: { id: 2, content: 'second ', bytes: 'image' }
+		}])
+		const direct = await dao.select(Document, ['content'])
+		assert.deepEqual(direct.columns.map(({ path }) => path), ['content'])
+		assert.deepEqual(direct.rows[0].cells, [{ kind: 'value', value: 'first image' }])
+		assert.ok(!Object.hasOwn(direct.rows[0].object, 'bytes'))
+
+		const nested = await dao.select(Folder, [{ path: 'document', objectFields: ['content'] }, 'document.content'])
+		const [object, text] = nested.rows[0].cells
+		assert.deepEqual(nested.columns.map(({ path }) => path), ['document', 'document.content'])
+		assert.deepEqual(object.loadedFields, ['id', 'content'])
+		assert.equal(object.value.content, 'second image')
+		assert.equal(text.value, 'second image')
+		assert.ok(!Object.hasOwn(object.value, 'bytes'))
+		assert.equal(queries.length, 2)
+		assert.ok(queries.every(({ sql }) => (sql.match(/\.\x60bytes\x60 AS /g) ?? []).length === 1))
+	}
+	finally {
+		definitions.delete(Document)
+		definitions.delete(Folder)
+		configure()
+	}
 })
 
 test('ignored and undefined scalar and object fields have distinct loading states', async () => {

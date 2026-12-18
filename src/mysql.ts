@@ -45,6 +45,7 @@ import { type ConnectionConfig } from 'mariadb'
 import { type UpsertResult }     from 'mariadb'
 import { connectionScope }       from './connection-scope'
 import { hydrateProjection }     from './projection'
+import { readCompanionPaths }    from './projection'
 import { withTableLock }         from './table-lock'
 import { transaction }           from './transaction'
 
@@ -685,16 +686,29 @@ export class Mysql extends DataSource
 		type: Type<T>, columns: readonly Selection[], search: SearchType<T> = {}, options?: Options
 	): Promise<ProjectionResult<T>>
 	{
-		const query = await selectionErrors(async () => new Select<Type<T>, ReflectProperty<any>>(type,
-			columns.map(selection => {
+		const query = await selectionErrors(async () => {
+			const selections = columns.map(selection => {
 				if ((typeof selection === 'string') || Array.isArray(selection)) return normalise(selection)
 				const description = selection as { path: SelectionPath, objectFields?: readonly SelectionPath[] }
 				return { path: normalise(description.path), objectFields: description.objectFields?.map(normalise) }
-			}), (await this.prepareCriteria(type, search)).conditions, this.projectionOptions(type, options)
-		).buildProjection())
+			})
+			const { conditions } = await this.prepareCriteria(type, search)
+			const projection = this.projectionOptions(type, options)
+			const build = (extra: string[] = []) =>
+				new Select<Type<T>, ReflectProperty<any>>(type, [...selections, ...extra], conditions, projection)
+					.buildProjection()
+			const requested = build()
+			const companions = readCompanionPaths(requested)
+			if (!companions.length) return requested
+
+			const expanded = build(companions)
+			const invalid = expanded.columns.slice(selections.length).find(column => column.kind !== 'scalar')
+			if (invalid) throw new SelectionError('unsupported-selection', invalid.path)
+			return expanded
+		})
 		const records = await this.querySelection<AnyObject>(query, graphTypes(query.graph))
 		return hydrateProjection(type, query, records, depends.applyReadTransformer,
-			depends.ignoreTransformedValue, depends.columnOf)
+			depends.ignoreTransformedValue, depends.columnOf, columns.length)
 	}
 
 	targetName<T extends object>(property: ReflectProperty<T>)

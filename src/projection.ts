@@ -5,8 +5,9 @@ import type { ProjectedObject }  from '@itrocks/storage'
 import type { ProjectionCell }   from '@itrocks/storage'
 import type { ProjectionResult } from '@itrocks/storage'
 import { SelectionError }        from '@itrocks/storage'
+import { readWithOf }            from '@itrocks/store'
 
-type Query       = ProjectionQuery<ReflectProperty<any>, Type>
+type Query       = ProjectionQuery<ReflectProperty<any>, Type<any>>
 type RecordValue = Record<string, any>
 type State       = {
 	object: ProjectedObject & RecordValue
@@ -19,12 +20,30 @@ function assign(object: object, property: string, value: unknown): void
 	Object.defineProperty(object, property, { configurable: true, enumerable: true, value, writable: true })
 }
 
+export function readCompanionPaths(query: Query): string[]
+{
+	const selected = new Set(query.columns.map(column => column.path))
+	const required = new Set<string>()
+	for (const column of query.columns) for (const field of column.fields) {
+		if (!field.definition || (field.role !== 'value')) continue
+		const path = column.kind === 'object' ? `${column.path}.${field.relativePath}` : column.path
+		const dot  = path.lastIndexOf('.')
+		const owner = (dot < 0) ? query.graph.root : query.graph.getPath(path.slice(0, dot)).tableDefinition!
+		selected.add(path)
+		for (const property of readWithOf(owner, field.definition.name)) {
+			required.add(path.slice(0, dot + 1) + property)
+		}
+	}
+	return [...required].filter(path => !selected.has(path))
+}
+
 export async function hydrateProjection<T extends object>(
 	type: Type<T>, query: Query, records: readonly RecordValue[],
 	read: (record: RecordValue, property: string, object: RecordValue) => any, ignored: unknown,
-	columnOf: (property: string) => string
+	columnOf: (property: string) => string, selectedCount = query.columns.length
 ): Promise<ProjectionResult<T>>
 {
+	const selected = query.columns.slice(0, selectedCount)
 	const identities = new Map<Type, Map<string, State>>()
 	const state = (target: Type, id: any): State => {
 		let objects = identities.get(target)
@@ -76,7 +95,7 @@ export async function hydrateProjection<T extends object>(
 	})
 	const result: ProjectionResult<T> = {
 		rootType: type,
-		columns: query.columns.map(column => ({
+		columns: selected.map(column => ({
 			path: column.path, kind: column.kind,
 			...(column.kind === 'object' ? {
 				objectFields: column.objectFields, objectType: query.graph.getPath(column.path).tableDefinition
@@ -87,7 +106,7 @@ export async function hydrateProjection<T extends object>(
 	const output = []
 	for (const { contexts, record } of rows) {
 		const cells: ProjectionCell[] = []
-		for (const column of query.columns) {
+		for (const column of selected) {
 			const absent = column.presence.find(presence => record[presence.alias] == null)
 			if (absent) {
 				cells.push({ kind: 'absent', at: absent.path })

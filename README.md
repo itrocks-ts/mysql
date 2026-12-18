@@ -56,6 +56,10 @@ and intermediate identities. Constructors are not called. Do not save these part
 Objects with the same target type and id share one identity within the result and merge selected fields. There is no
 cross-request cache or follow-up read per cell. Representation code must request every field it uses.
 
+For a selected property with `@ReadWith(...properties)` metadata from `@itrocks/store`, MySQL loads the declared
+scalar fields from the same object in the same query. These raw values are available to read transformers and become
+part of the returned projection only when explicitly selected.
+
 `Sort` and empty `Sort` use default sort metadata; explicit sorts preserve their order. A root id tie-breaker makes
 pages stable for a fixed dataset. Selection without a limit is unbounded; `Limit(0)` returns no rows. Invalid limits,
 duplicate options and unknown options reject. `Identifiers` deduplicates and binds ids, intersects the criteria and
