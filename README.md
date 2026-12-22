@@ -86,6 +86,9 @@ in [dependency configuration](docs/dependencies.md).
 
 Date properties never store SQL `NULL`. Clearing a reflected Date property writes `0000-00-00`; MySQL stores the
 corresponding zero datetime when the column is a datetime. The driver reads zero dates as empty values for display.
+On connection, the adapter removes
+`NO_ZERO_DATE` and `NO_ZERO_IN_DATE` from the session SQL mode, preserving all other modes.
+This allows the framework’s empty date defaults without changing global server settings.
 Date criteria using null, undefined or an empty string compare with the zero date. Date `isNull()` and `isNotNull()`
 criteria become equality and inequality against the zero date, without SQL null predicates. Other types retain their
 ordinary null semantics.

@@ -188,7 +188,18 @@ export class Mysql extends DataSource
 			logParam: true,
 			trace: true
 		})
-		return this.connection = await createConnection(mariaDbConfig)
+		const connection = await createConnection(mariaDbConfig)
+		try {
+			const rows = await connection.query('SELECT @@SESSION.sql_mode AS sqlMode')
+			const modes = (rows[0].sqlMode as string).split(',')
+				.filter(mode => !['NO_ZERO_DATE', 'NO_ZERO_IN_DATE'].includes(mode))
+			await connection.query('SET SESSION sql_mode = ?', [modes.join(',')])
+		}
+		catch (error) {
+			await connection.end()
+			throw error
+		}
+		return this.connection = connection
 	}
 
 	async count<T extends object>(type: Type<T>, search: SearchType<T> = {})
