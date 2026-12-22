@@ -94,6 +94,11 @@ export function joinTableName(object1: string | ObjectOrType, object2: string | 
 	return [object1, object2].sort().join('_')
 }
 
+function relatedTableColumn(objectTable: string, propertyTable: string)
+{
+	return (objectTable === propertyTable) ? 'related' : propertyTable
+}
+
 export function mysqlDependsOn<QF extends object = object>(dependencies: Partial<Dependencies<QF>>)
 {
 	Object.assign(depends, dependencies)
@@ -221,7 +226,7 @@ export class Mysql extends DataSource
 		}
 		const joinTable = joinTableName(objectTable, propertyTable)
 
-		const query  = 'DELETE FROM `' + joinTable + '` WHERE ' + objectTable + '_id = ? AND ' + propertyTable + '_id = ?'
+		const query  = 'DELETE FROM `' + joinTable + '` WHERE ' + objectTable + '_id = ? AND ' + relatedTableColumn(objectTable, propertyTable) + '_id = ?'
 		const values = [object.id, id]
 		if (DEBUG) console.log(query, JSON.stringify(values))
 		connection.query(query, values)
@@ -259,7 +264,7 @@ export class Mysql extends DataSource
 		}
 		const joinTable = joinTableName(objectTable, propertyTable)
 
-		const query  = 'INSERT INTO `' + joinTable + '` SET ' + objectTable + '_id = ?, ' + propertyTable + '_id = ?'
+		const query  = 'INSERT INTO `' + joinTable + '` SET ' + objectTable + '_id = ?, ' + relatedTableColumn(objectTable, propertyTable) + '_id = ?'
 		const values = [object.id, id]
 		if (DEBUG) console.log(query, JSON.stringify(values))
 		connection.query(query, values)
@@ -486,7 +491,7 @@ export class Mysql extends DataSource
 		else {
 			const joinTable = joinTableName(objectTable, propertyTable)
 			query = 'SELECT `' + propertyTable + '`.' + propertiesSql + ' FROM `' + propertyTable + '`'
-				+ ' INNER JOIN `' + joinTable + '` ON `' + joinTable + '`.' + propertyTable + '_id = `' + propertyTable + '`.id'
+				+ ' INNER JOIN `' + joinTable + '` ON `' + joinTable + '`.' + relatedTableColumn(objectTable, propertyTable) + '_id = `' + propertyTable + '`.id'
 				+ ' WHERE `' + joinTable + '`.' + objectTable + '_id = ?'
 		}
 		query += this.orderBy(type)
@@ -514,9 +519,9 @@ export class Mysql extends DataSource
 		}
 		else {
 			const joinTable = joinTableName(objectTable, propertyTable)
-			query = 'SELECT ' + propertyTable + '_id id FROM `' + joinTable + '`'
+			query = 'SELECT ' + relatedTableColumn(objectTable, propertyTable) + '_id id FROM `' + joinTable + '`'
 				+ ' WHERE `' + joinTable + '`.' + objectTable + '_id = ?'
-				+ ' ORDER BY ' + propertyTable + '_id'
+				+ ' ORDER BY ' + relatedTableColumn(objectTable, propertyTable) + '_id'
 		}
 		const rows = await connection.query<Entity[]>(query, [object.id])
 
@@ -643,7 +648,7 @@ export class Mysql extends DataSource
 		const objectTable   = depends.storeOf(object) as string
 		const propertyType  = new ReflectProperty(object, property).collectionType.elementType.type as Type
 		const propertyTable = depends.storeOf(propertyType) as string
-		const linkColumn    = depends.columnOf(propertyTable) + '_id'
+		const linkColumn    = relatedTableColumn(objectTable, depends.columnOf(propertyTable)) + '_id'
 		const linkTable     = joinTableName(objectTable, propertyTable)
 		const objectColumn  = depends.columnOf(objectTable) + '_id'
 		const objectId      = object.id
