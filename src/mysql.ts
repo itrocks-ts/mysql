@@ -874,9 +874,9 @@ export class Mysql extends DataSource
 		const names                = new Set(Object.keys(object) as (keyof T)[])
 		if (properties) {
 			for (const property of new ReflectClass(object).properties) {
-				if (!property.relation || isJson(property)) {
-					names.add(property.name)
-				}
+				if (!(property.name in object)) continue
+				if (property.relation && !isJson(property)) continue
+				names.add(property.name)
 			}
 		}
 		for (const property of names) {

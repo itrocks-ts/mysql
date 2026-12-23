@@ -52,6 +52,30 @@ test('JSON objects and lists round-trip typed values without related saves', asy
 	assert.equal(read.detail.transient, 'local')
 })
 
+test('partial updates omit absent reflected properties and persist inherited getters', async () =>
+{
+	const object = Object.create(StoreModel.prototype)
+
+	object.id    = 42
+	object.label = 'updated accessor'
+	object.title = 'updated title'
+
+	const [values, deferred] = await dao.valuesToDb(object)
+	assert.equal(Object.hasOwn(object, 'label'), false)
+	assert.deepEqual(values, {
+		id:          42,
+		label_value: 'updated accessor',
+		other:       'updated title'
+	})
+	assert.deepEqual(deferred, [])
+
+	object.detail = Object.assign(new JsonLeaf(), { code: 'updated JSON' })
+
+	const [withJson] = await dao.valuesToDb(object)
+	assert.equal(JSON.parse(withJson.detail_json).code, 'updated JSON')
+	assert.equal(Object.hasOwn(withJson, 'items_json'), false)
+})
+
 test('property exclusions include accessors and constructor parameter properties', async () =>
 {
 	assert.equal(require('@itrocks/lazy-loading').initClass(StoreModel), undefined)
