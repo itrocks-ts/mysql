@@ -59,7 +59,8 @@
 	},
 	"scripts": {
 		"build": "tsc",
-		"test": "npm run build && node --test --test-isolation=none test/*.test.js"
+		"build:test": "tsc -p test/tsconfig.store.json",
+		"test": "npm run build && npm run build:test && node --test test/*.test.js test/*.test.mjs"
 	},
-	"version": "0.11.0"
+	"version": "0.12.0"
 }

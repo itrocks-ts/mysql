@@ -110,3 +110,11 @@ Recursive `[AND]` and `[OR]` groups and property-level `and()` / `or()` function
 [`@itrocks/sql-functions`](https://github.com/itrocks-ts/sql-functions#logical-conditions) work with `search()`,
 `select()` and `count()`. Every operand retains its final property's save conversion and identity validation,
 including operands inside nested comparison functions. Date null predicates keep zero-date semantics inside groups.
+
+## Property storage
+
+The adapter honours property `@Store(false)`, exact column names and `@Store(JSON)` from
+[`@itrocks/store`](https://github.com/itrocks-ts/store#property-storage). Embedded objects and collections are
+serialised and hydrated recursively with their declared classes, Date values and bigints, without related saves.
+JSON paths can be used in search/count criteria. Array paths support equality membership and alternatives.
+Full JSON properties can be projected; plural leaf projections and sorts reject as multiple values.

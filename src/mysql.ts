@@ -1,10 +1,10 @@
 import { fileOf }                from '@itrocks/class-file'
-import { ObjectOrType }          from '@itrocks/class-type'
-import { Type }                  from '@itrocks/class-type'
 import { constructorOf }         from '@itrocks/class-type'
 import { inherits }              from '@itrocks/class-type'
 import { isAnyFunction }         from '@itrocks/class-type'
 import { isAnyType }             from '@itrocks/class-type'
+import { ObjectOrType }          from '@itrocks/class-type'
+import { Type }                  from '@itrocks/class-type'
 import { typeOf }                from '@itrocks/class-type'
 import { compositeOf }           from '@itrocks/composition'
 import { CollectionType }        from '@itrocks/property-type'
@@ -18,16 +18,17 @@ import { ProjectionOptions }     from '@itrocks/sql-build'
 import { Select }                from '@itrocks/sql-build'
 import { SqlQuery }              from '@itrocks/sql-build'
 import { AND }                   from '@itrocks/sql-functions'
+import { conditionPaths }        from '@itrocks/sql-functions'
 import { LogicalFunction }       from '@itrocks/sql-functions'
 import { OR }                    from '@itrocks/sql-functions'
 import { SqlFunction }           from '@itrocks/sql-functions'
-import { conditionPaths }        from '@itrocks/sql-functions'
 import { RelationshipError }     from '@itrocks/sql-join'
 import { RelationshipGraph }     from '@itrocks/sql-join'
 import { DataSource }            from '@itrocks/storage'
 import { Entity }                from '@itrocks/storage'
 import { Identifier }            from '@itrocks/storage'
 import { Identifiers }           from '@itrocks/storage'
+import { isIdentifier }          from '@itrocks/storage'
 import { Limit }                 from '@itrocks/storage'
 import { MayEntity }             from '@itrocks/storage'
 import { Options }               from '@itrocks/storage'
@@ -37,13 +38,17 @@ import { Selection }             from '@itrocks/storage'
 import { SelectionError }        from '@itrocks/storage'
 import { SelectionPath }         from '@itrocks/storage'
 import { Sort }                  from '@itrocks/storage'
-import { isIdentifier }          from '@itrocks/storage'
 import { skipWriteOf }           from '@itrocks/store'
+import { storeFormatOf }         from '@itrocks/store'
+import { storeOf }               from '@itrocks/store'
+import type { Connection }       from 'mariadb'
+import type { ConnectionConfig } from 'mariadb'
 import { createConnection }      from 'mariadb'
-import { type Connection }       from 'mariadb'
-import { type ConnectionConfig } from 'mariadb'
-import { type UpsertResult }     from 'mariadb'
+import type { UpsertResult }     from 'mariadb'
 import { connectionScope }       from './connection-scope'
+import { isJson }                from './json'
+import { readJson }              from './json'
+import { saveJson }              from './json'
 import { hydrateProjection }     from './projection'
 import { readCompanionPaths }    from './projection'
 import { withTableLock }         from './table-lock'
@@ -53,7 +58,8 @@ export const DEBUG = false
 
 type AnyObject = Record<string, any>
 
-interface Dependencies<QF extends object = object> {
+interface Dependencies<QF extends object = object>
+{
 	applyReadTransformer:   <T extends object>(record: AnyObject, property: keyof T, object: T) => any
 	applySaveTransformer:   <T extends object>(object: T, property: keyof T, record: AnyObject) => any
 	columnOf:               (property: number | string | symbol) => string,
@@ -65,7 +71,9 @@ interface Dependencies<QF extends object = object> {
 }
 
 const depends: Dependencies = {
-	applyReadTransformer:   (record, property) => record[depends.columnOf(property)],
+	applyReadTransformer: (record, property) => Object.hasOwn(record, property)
+		? record[String(property)]
+		: record[depends.columnOf(property)],
 	applySaveTransformer:   (object, property) => object[property],
 	columnOf:               name => name.toString().toLowerCase(),
 	componentOf:            () => false,
@@ -77,26 +85,28 @@ const depends: Dependencies = {
 
 function dateValue(value: any)
 {
-	return value == null || value === '' || (value instanceof Date && Number.isNaN(value.getTime()))
-		? '0000-00-00' : value
+	return ((value == null) || (value === '') || ((value instanceof Date) && Number.isNaN(value.getTime())))
+		? '0000-00-00'
+		: value
 }
 
 function graphTypes(graph: RelationshipGraph<Type, ReflectProperty<any>>): Type[]
 {
-	return [...new Set([graph.root, ...[...graph.getPaths().values()]
-		.flatMap(node => node.tableDefinition ? [node.tableDefinition] : [])])]
+	return [...new Set([
+		graph.root,
+		...[...graph.getPaths().values()].flatMap(node => node.tableDefinition ? [node.tableDefinition] : [])
+	])]
 }
 
 export function joinTableName(object1: string | ObjectOrType, object2: string | ObjectOrType)
 {
-	if (typeof object1 !== 'string') object1 = depends.storeOf(object1) as string
-	if (typeof object2 !== 'string') object2 = depends.storeOf(object2) as string
+	if (typeof object1 !== 'string') {
+		object1 = depends.storeOf(object1) as string
+	}
+	if (typeof object2 !== 'string') {
+		object2 = depends.storeOf(object2) as string
+	}
 	return [object1, object2].sort().join('_')
-}
-
-function relatedTableColumn(objectTable: string, propertyTable: string)
-{
-	return (objectTable === propertyTable) ? 'related' : propertyTable
 }
 
 export function mysqlDependsOn<QF extends object = object>(dependencies: Partial<Dependencies<QF>>)
@@ -106,23 +116,42 @@ export function mysqlDependsOn<QF extends object = object>(dependencies: Partial
 
 function normalise(path: SelectionPath): string
 {
-	const segments = Array.isArray(path) ? path : typeof path === 'string' ? path.split('.') : []
-	if (!segments.length || segments.some(segment =>
-		(typeof segment !== 'string') || !segment || segment.includes('.'))) {
+	const segments =
+		Array.isArray(path)        ? path :
+		(typeof path === 'string') ? path.split('.') :
+		[]
+	if (
+		!segments.length
+		|| segments.some(segment => (typeof segment !== 'string') || !segment || segment.includes('.'))
+	) {
 		throw new SelectionError('invalid-path', String(path))
 	}
 	return segments.join('.')
 }
 
+function relatedTableColumn(objectTable: string, propertyTable: string)
+{
+	return (objectTable === propertyTable) ? 'related' : propertyTable
+}
+
 async function selectionErrors<T>(operation: () => Promise<T>): Promise<T>
 {
-	try { return await operation() }
+	try {
+		return await operation()
+	}
 	catch (cause) {
 		if (cause instanceof RelationshipError) {
-			throw new SelectionError(cause.code === 'unsupported-relationship' ? 'unsupported-selection' : cause.code,
-				cause.path, { cause })
+			throw new SelectionError(
+				(cause.code === 'unsupported-relationship')
+					? 'unsupported-selection'
+					: cause.code,
+				cause.path,
+				{ cause }
+			)
 		}
-		if (cause instanceof ProjectionError) throw new SelectionError(cause.code, cause.path, { cause })
+		if (cause instanceof ProjectionError) {
+			throw new SelectionError(cause.code, cause.path, { cause })
+		}
 		throw cause
 	}
 }
@@ -177,25 +206,30 @@ export class Mysql extends DataSource
 
 	columnName<T extends object>(property: ReflectProperty<T>)
 	{
-		if (typeof property.name !== 'string') throw 'No column name for non-string property'
+		if (typeof property.name !== 'string') {
+			throw 'No column name for non-string property'
+		}
+		if (storeFormatOf(property.class.type, property.name) === false) return
 		if (property.name === 'id') return 'id'
-		const propertyType = property.type
-		if (propertyType instanceof CollectionType) return
-		return depends.columnOf(this.targetName(property))
+		if ((property.type instanceof CollectionType) && !isJson(property)) return
+		const name = storeOf(property.class.type, property.name)
+		return name
+			? (name + ((this.targetName(property) === String(property.name)) ? '' : '_id'))
+			: undefined
 	}
 
 	async connect()
 	{
 		const mariaDbConfig: ConnectionConfig = Object.assign(this.config, {
 			allowPublicKeyRetrieval: true,
-			dateStrings: false,
-			debugLen: 100000,
-			logParam: true,
-			trace: true
+			dateStrings:             false,
+			debugLen:                100000,
+			logParam:                true,
+			trace:                   true
 		})
 		const connection = await createConnection(mariaDbConfig)
 		try {
-			const rows = await connection.query('SELECT @@SESSION.sql_mode AS sqlMode')
+			const rows  = await connection.query('SELECT @@SESSION.sql_mode AS sqlMode')
 			const modes = (rows[0].sqlMode as string).split(',')
 				.filter(mode => !['NO_ZERO_DATE', 'NO_ZERO_IN_DATE'].includes(mode))
 			await connection.query('SET SESSION sql_mode = ?', [modes.join(',')])
@@ -210,8 +244,8 @@ export class Mysql extends DataSource
 	async count<T extends object>(type: Type<T>, search: SearchType<T> = {})
 	{
 		const prepared = await selectionErrors(() => this.prepareCriteria(type, search))
-		const query = await selectionErrors(async () => new Count(type, prepared.conditions).build())
-		const rows = await this.querySelection<{ count: number | bigint }>(query, prepared.types)
+		const query    = await selectionErrors(async () => new Count(type, prepared.conditions).build())
+		const rows     = await this.querySelection<{ count: number | bigint }>(query, prepared.types)
 		return Number(rows[0]?.count ?? 0)
 	}
 
@@ -226,9 +260,12 @@ export class Mysql extends DataSource
 		}
 		const joinTable = joinTableName(objectTable, propertyTable)
 
-		const query  = 'DELETE FROM `' + joinTable + '` WHERE ' + objectTable + '_id = ? AND ' + relatedTableColumn(objectTable, propertyTable) + '_id = ?'
+		const query = 'DELETE FROM `' + joinTable + '` WHERE ' + objectTable + '_id = ? AND '
+			+ relatedTableColumn(objectTable, propertyTable) + '_id = ?'
 		const values = [object.id, id]
-		if (DEBUG) console.log(query, JSON.stringify(values))
+		if (DEBUG) {
+			console.log(query, JSON.stringify(values))
+		}
 		connection.query(query, values)
 	}
 
@@ -238,8 +275,12 @@ export class Mysql extends DataSource
 
 		const [values, deferred] = await this.valuesToDb(object)
 		const sql   = this.propertiesToSql(values)
-		const query = `INSERT INTO \`${depends.storeOf(object)}\`${sql ? ` SET ${sql}` : ' () VALUES ()'}`
-		if (DEBUG) console.log(query, JSON.stringify(Object.values(values)))
+		const query = `INSERT INTO \`${depends.storeOf(object)}\`${sql
+			? ` SET ${sql}`
+			: ' () VALUES ()'}`
+		if (DEBUG) {
+			console.log(query, JSON.stringify(Object.values(values)))
+		}
 		const result = await connection.query<UpsertResult>(query, Object.values(values))
 		const id     = result.insertId
 		const entity = this.connectObject(
@@ -264,9 +305,12 @@ export class Mysql extends DataSource
 		}
 		const joinTable = joinTableName(objectTable, propertyTable)
 
-		const query  = 'INSERT INTO `' + joinTable + '` SET ' + objectTable + '_id = ?, ' + relatedTableColumn(objectTable, propertyTable) + '_id = ?'
+		const query = 'INSERT INTO `' + joinTable + '` SET ' + objectTable + '_id = ?, '
+			+ relatedTableColumn(objectTable, propertyTable) + '_id = ?'
 		const values = [object.id, id]
-		if (DEBUG) console.log(query, JSON.stringify(values))
+		if (DEBUG) {
+			console.log(query, JSON.stringify(values))
+		}
 		connection.query(query, values)
 	}
 
@@ -288,14 +332,19 @@ export class Mysql extends DataSource
 			.filter(property => property.column)
 			.map(property => '`' + property.column + '`' + (property.reverse ? ' DESC' : ''))
 			.join(', ')
-		return orderBy.length ? ' ORDER BY ' + orderBy : ''
+		return orderBy.length
+			? (' ORDER BY ' + orderBy)
+			: ''
 	}
 
 	protected async prepareCriteria<T extends object>(type: Type<T>, search: SearchType<T>)
 	{
 		const paths = conditionPaths(search)
 		const graph = new RelationshipGraph<Type, ReflectProperty<any>>(
-			type, paths.filter(path => path !== 'id').map(path => path.endsWith('.id') ? path.slice(0, -3) : path)
+			type,
+			paths
+				.filter(path => path !== 'id')
+				.map(path => path.endsWith('.id') ? path.slice(0, -3) : path)
 		)
 		const result: SearchType = Object.create(null)
 		for (const key of [AND, OR] as const) {
@@ -317,7 +366,7 @@ export class Mysql extends DataSource
 				result[path] = new LogicalFunction(original.operator, operands)
 				continue
 			}
-			let fn = original instanceof SqlFunction ? original : undefined
+			let fn = (original instanceof SqlFunction) ? original : undefined
 			if (!fn && (original instanceof depends.QueryFunction)) {
 				const [value, sql] = depends.queryFunctionCall(original)
 				fn = new SqlFunction(constructorOf(original).name, sql, value)
@@ -357,7 +406,9 @@ export class Mysql extends DataSource
 				const object   = Object.create(property.class.type.prototype)
 				Object.defineProperty(object, property.name, { configurable: true, value, writable: true })
 				try {
-					value = await depends.applySaveTransformer(object, property.name, {})
+					value = isJson(property)
+						? saveJson(value, property)
+						: await depends.applySaveTransformer(object, property.name, {})
 					if ((value === depends.ignoreTransformedValue) || (typeof value === 'function') || Array.isArray(value)) {
 						throw new Error('Criterion conversion did not return a SQL operand')
 					}
@@ -374,27 +425,36 @@ export class Mysql extends DataSource
 		const result: ProjectionOptions = {}
 		const seen = new Set<Function>()
 		for (const option of this.options(options)) {
-			const kind = (option === Sort) ? Sort : option?.constructor
+			const kind = (option === Sort)
+				? Sort
+				: option?.constructor
 			if (!legacy && seen.has(kind)) {
 				throw new SelectionError('unsupported-option')
 			}
 			seen.add(kind)
 			if (option instanceof Limit) {
 				if (legacy && !option.limit) continue
-				result.limit = option.limit
+				result.limit  = option.limit
 				result.offset = option.offset
 			}
 			else if ((option === Sort) || (option instanceof Sort)) {
-				const properties = (option instanceof Sort) && option.properties.length ? option.properties : sortOf(type)
+				const properties = ((option instanceof Sort) && option.properties.length)
+					? option.properties
+					: sortOf(type)
 				result.orderBy = properties.map(property => ({
-					path: String(property), descending: property instanceof Reverse
+					descending: property instanceof Reverse,
+					path:       String(property)
 				}))
 			}
 			else if (option instanceof Identifiers) {
-				if (!option.ids.every(validIdentifier)) throw new SelectionError('unsupported-option')
+				if (!option.ids.every(validIdentifier)) {
+					throw new SelectionError('unsupported-option')
+				}
 				result.rootIds = [...new Set(option.ids)]
 			}
-			else if (!legacy) throw new SelectionError('unsupported-option')
+			else if (!legacy) {
+				throw new SelectionError('unsupported-option')
+			}
 		}
 		return result
 	}
@@ -412,19 +472,21 @@ export class Mysql extends DataSource
 					sql = ' = ?'
 				}
 				if (((typeof value)[0] === 'o') && !(value instanceof Date)) {
-					name = Array.isArray(value) ? 'id' : (name + '_id')
+					name = Array.isArray(value)
+						? 'id'
+						: (name + '_id')
 				}
 				return '`' + depends.columnOf(name) + '`' + sql
 			})
 			.join(' AND ')
 		return sql.length
-			? ' WHERE ' + sql
+			? (' WHERE ' + sql)
 			: ''
 	}
 
 	propertiesToSql(object: object)
 	{
-		return Object.keys(object).map(name => '`' + depends.columnOf(name) + '` = ?').join(', ')
+		return Object.keys(object).map(name => '`' + name.replaceAll('`', '``') + '` = ?').join(', ')
 	}
 
 	propertiesToSqlSelect<T extends object>(type: Type<T>)
@@ -435,7 +497,7 @@ export class Mysql extends DataSource
 			if (!columnName) continue
 			const propertyName = this.targetName(property)
 			sql.push(
-				(columnName.length !== propertyName.length)
+				(columnName !== propertyName)
 					? ('`' + columnName + '` `' + propertyName + '`')
 					: ('`' + propertyName + '`')
 			)
@@ -447,7 +509,7 @@ export class Mysql extends DataSource
 	{
 		const connection = this.connection ?? await this.connect()
 		if (DEBUG) console.log(query, values)
-		const rows       = await connection.query<Entity<T>[]>(query, values)
+		const rows = await connection.query<Entity<T>[]>(query, values)
 		return Promise.all(rows.map(row => this.valuesFromDb(row, type)))
 	}
 
@@ -474,7 +536,7 @@ export class Mysql extends DataSource
 	{
 		if (!object.id) return []
 
-		type              ??= new ReflectProperty(object, property).collectionType.elementType.type as Type<PT>
+		type ??= new ReflectProperty(object, property).collectionType.elementType.type as Type<PT>
 		const connection    = this.connection ?? await this.connect()
 		const propertiesSql = this.propertiesToSqlSelect(type)
 
@@ -491,7 +553,8 @@ export class Mysql extends DataSource
 		else {
 			const joinTable = joinTableName(objectTable, propertyTable)
 			query = 'SELECT `' + propertyTable + '`.' + propertiesSql + ' FROM `' + propertyTable + '`'
-				+ ' INNER JOIN `' + joinTable + '` ON `' + joinTable + '`.' + relatedTableColumn(objectTable, propertyTable) + '_id = `' + propertyTable + '`.id'
+				+ ' INNER JOIN `' + joinTable + '` ON `' + joinTable + '`.'
+				+ relatedTableColumn(objectTable, propertyTable) + '_id = `' + propertyTable + '`.id'
 				+ ' WHERE `' + joinTable + '`.' + objectTable + '_id = ?'
 		}
 		query += this.orderBy(type)
@@ -504,7 +567,7 @@ export class Mysql extends DataSource
 	{
 		if (!object.id) return []
 
-		type           ??= new ReflectProperty(object, property).collectionType.elementType.type as Type<PT>
+		type ??= new ReflectProperty(object, property).collectionType.elementType.type as Type<PT>
 		const connection = this.connection ?? await this.connect()
 
 		const objectTable   = depends.storeOf(object)
@@ -535,7 +598,7 @@ export class Mysql extends DataSource
 		const propertiesSql = this.propertiesToSqlSelect(type)
 
 		const questionMarks = Array(ids.length).fill('?').join(', ')
-		const query = 'SELECT ' + propertiesSql + ' FROM `' + depends.storeOf(type) + '`'
+		const query         = 'SELECT ' + propertiesSql + ' FROM `' + depends.storeOf(type) + '`'
 			+ ' WHERE id IN (' + questionMarks + ')'
 			+ this.orderBy(type)
 		if (DEBUG) console.log(query)
@@ -571,13 +634,18 @@ export class Mysql extends DataSource
 
 	protected override async remove<T extends object>(type: ObjectOrType<T>, id: unknown, property: keyof Entity<T>)
 	{
+		const storage = storeOf(type, property as keyof T)
+		if (storage === false) {
+			throw new SelectionError('invalid-path', String(property))
+		}
+		const column     = ((typeof storage === 'string') && storage) || depends.columnOf(property)
 		const connection = this.connection ?? await this.connect()
 		if (DEBUG) console.log(
-			'DELETE FROM `' + depends.storeOf(type) + '` WHERE `' + depends.columnOf(property) + '` = ?',
+			'DELETE FROM `' + depends.storeOf(type) + '` WHERE `' + column.replaceAll('`', '``') + '` = ?',
 			[id]
 		)
 		await connection.query(
-			'DELETE FROM `' + depends.storeOf(type) + '` WHERE `' + depends.columnOf(property) + '` = ?',
+			'DELETE FROM `' + depends.storeOf(type) + '` WHERE `' + column.replaceAll('`', '``') + '` = ?',
 			[id]
 		)
 	}
@@ -681,9 +749,11 @@ export class Mysql extends DataSource
 	{
 		// Full entity search retains constructor defaults, relation ids and legacy option handling.
 		const properties = [...new ReflectClass(type).properties].filter(property => this.columnName(property))
-		const columns = ['id', ...properties.map(property => {
+		const columns    = ['id', ...properties.map(property => {
 			const name = String(property.name)
-			return this.targetName(property) === name ? name : `${name}.id`
+			return (this.targetName(property) === name)
+				? name
+				: `${name}.id`
 		})]
 		const query = await selectionErrors(async () => new Select<Type<T>, ReflectProperty<any>>(type, columns,
 			(await this.prepareCriteria(type, search)).conditions, this.projectionOptions(type, options, true)
@@ -704,34 +774,49 @@ export class Mysql extends DataSource
 	{
 		const query = await selectionErrors(async () => {
 			const selections = columns.map(selection => {
-				if ((typeof selection === 'string') || Array.isArray(selection)) return normalise(selection)
+				if ((typeof selection === 'string') || Array.isArray(selection)) {
+					return normalise(selection)
+				}
 				const description = selection as { path: SelectionPath, objectFields?: readonly SelectionPath[] }
 				return { path: normalise(description.path), objectFields: description.objectFields?.map(normalise) }
 			})
 			const { conditions } = await this.prepareCriteria(type, search)
 			const projection = this.projectionOptions(type, options)
-			const build = (extra: string[] = []) =>
+			const build      = (extra: string[] = []) =>
 				new Select<Type<T>, ReflectProperty<any>>(type, [...selections, ...extra], conditions, projection)
 					.buildProjection()
-			const requested = build()
+			const requested  = build()
 			const companions = readCompanionPaths(requested)
 			if (!companions.length) return requested
 
 			const expanded = build(companions)
-			const invalid = expanded.columns.slice(selections.length).find(column => column.kind !== 'scalar')
-			if (invalid) throw new SelectionError('unsupported-selection', invalid.path)
+			const invalid  = expanded.columns.slice(selections.length).find(column => column.kind !== 'scalar')
+			if (invalid) {
+				throw new SelectionError('unsupported-selection', invalid.path)
+			}
 			return expanded
 		})
 		const records = await this.querySelection<AnyObject>(query, graphTypes(query.graph))
-		return hydrateProjection(type, query, records, depends.applyReadTransformer,
-			depends.ignoreTransformedValue, depends.columnOf, columns.length)
+		return hydrateProjection(
+			type, query, records,
+			(record, name, object) => {
+				const property = new ReflectProperty(object, name)
+				return isJson(property)
+					? readJson(record[name], property)
+					: depends.applyReadTransformer(record, name, object)
+			},
+			depends.ignoreTransformedValue, depends.columnOf, columns.length
+		)
 	}
 
 	targetName<T extends object>(property: ReflectProperty<T>)
 	{
+		if (isJson(property)) {
+			return property.name.toString()
+		}
 		const type = property.type.type
 		return (isAnyType(type) && depends.storeOf(type))
-			? property.name.toString() + 'Id'
+			? (property.name.toString() + 'Id')
 			: property.name.toString()
 	}
 
@@ -749,7 +834,7 @@ export class Mysql extends DataSource
 			values.id = object.id
 		}
 		const sql   = this.propertiesToSql(values)
-		const query = 'UPDATE `' + depends.storeOf(object) + '` SET '  + sql + ' WHERE id = ?'
+		const query = 'UPDATE `' + depends.storeOf(object) + '` SET ' + sql + ' WHERE id = ?'
 		if (DEBUG) console.log(query, JSON.stringify(Object.values(values).concat([object.id])))
 		await connection.query(query, Object.values(values).concat([object.id]))
 		for (const callback of deferred) {
@@ -764,7 +849,11 @@ export class Mysql extends DataSource
 		const object = (new type) as Entity<T>
 		let property: keyof Entity<T>
 		for (property in record) {
-			const value = await depends.applyReadTransformer(record, property, object)
+			if (storeFormatOf(object, property) === false) continue
+			const reflected = fileOf(type) && new ReflectProperty(type, property as keyof T)
+			const value     = (reflected && isJson(reflected))
+				? readJson(record[property], reflected)
+				: await depends.applyReadTransformer(record, property, object)
 			if (value === depends.ignoreTransformedValue) continue
 			object[property] = value
 			if (property.endsWith('Id')) {
@@ -781,9 +870,31 @@ export class Mysql extends DataSource
 			: undefined
 
 		const deferred: Function[] = []
-		const record:   AnyObject  = {}
-		for (const property of Object.keys(object) as (keyof T)[]) {
-			if (skipWriteOf(object, property)) continue
+		const record: AnyObject    = {}
+		const names                = new Set(Object.keys(object) as (keyof T)[])
+		if (properties) {
+			for (const property of new ReflectClass(object).properties) {
+				if (!property.relation || isJson(property)) {
+					names.add(property.name)
+				}
+			}
+		}
+		for (const property of names) {
+			const reflectedName = (
+				!properties?.[property]
+				&& String(property).endsWith('Id')
+				&& properties?.[String(property).slice(0, -2) as keyof T]
+			)
+				? String(property).slice(0, -2) as keyof T
+				: property
+			if (storeFormatOf(object, reflectedName) === false) continue
+			if (skipWriteOf(object, reflectedName))             continue
+			const reflected = properties?.[reflectedName] && new ReflectProperty(object, reflectedName)
+			const column    = (reflected && this.columnName(reflected)) || depends.columnOf(property)
+			if (reflected && isJson(reflected)) {
+				record[column] = saveJson(await object[property], reflected)
+				continue
+			}
 			const value = await depends.applySaveTransformer(object, property, record)
 			if (value === depends.ignoreTransformedValue) {
 				continue
@@ -796,7 +907,7 @@ export class Mysql extends DataSource
 				deferred.push(value)
 				continue
 			}
-			record[depends.columnOf(property)] = (properties?.[property]?.type === Date)
+			record[column] = (properties?.[property]?.type === Date)
 				? dateValue(value)
 				: value
 		}

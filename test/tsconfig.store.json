@@ -1,0 +1,12 @@
+{
+	"compilerOptions": {
+		"declaration": true,
+		"experimentalDecorators": true,
+		"module": "commonjs",
+		"skipLibCheck": true,
+		"strict": true,
+		"target": "es2022",
+		"types": ["node"]
+	},
+	"include": ["fixtures/json-leaf.ts", "fixtures/reference-name.ts", "fixtures/store-model.ts"]
+}
